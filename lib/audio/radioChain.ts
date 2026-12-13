@@ -117,8 +117,10 @@ export function createRadioReceiver(ctx: AudioContext) {
         staticGen.fadeTo(staticLevel());
       } else {
         staticGen.fadeTo(0, 0.02);
-        if (opts.tail !== false) {
-          playSquelchTail(ctx, volume, noise, 0.1 + 0.3 * squelch);
+        // The tail is static, so it follows the squelch knob all the way to
+        // zero: squelch 0 means no static of any kind.
+        if (opts.tail !== false && squelch > 0.02) {
+          playSquelchTail(ctx, volume, noise, 0.45 * squelch);
         }
       }
     },
