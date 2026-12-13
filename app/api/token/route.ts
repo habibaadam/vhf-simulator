@@ -3,6 +3,7 @@ import { AccessToken } from "livekit-server-sdk";
 import {
   isValidChannel,
   normalizeCallsign,
+  normalizeCrewCode,
   roomNameForChannel,
 } from "@/lib/channels";
 
@@ -13,6 +14,14 @@ export async function GET(request: Request) {
   if (!callsign) {
     return Response.json(
       { error: "Callsign must be 2-16 letters, numbers or hyphens." },
+      { status: 400 },
+    );
+  }
+
+  const crewCode = normalizeCrewCode(searchParams.get("code") ?? "");
+  if (!crewCode) {
+    return Response.json(
+      { error: "Crew code must be 3-12 letters or numbers." },
       { status: 400 },
     );
   }
@@ -45,7 +54,7 @@ export async function GET(request: Request) {
     ttl: "2h",
   });
   at.addGrant({
-    room: roomNameForChannel(channel),
+    room: roomNameForChannel(crewCode, channel),
     roomJoin: true,
     canPublish: true,
     canSubscribe: true,

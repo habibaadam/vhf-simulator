@@ -26,6 +26,8 @@ const CHANNEL_DEBOUNCE_MS = 400;
 export function useRadio() {
   const roomRef = useRef<Room | null>(null);
   const callsignRef = useRef("");
+  const crewCodeRef = useRef("");
+  const connectFailedRef = useRef(false); // did the latest connect attempt fail?
   const attemptRef = useRef(0); // bumped on every connect/leave to cancel stale attempts
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const channelRef = useRef(DEFAULT_CHANNEL);
@@ -153,6 +155,7 @@ export function useRadio() {
   const connectTo = useCallback(
     async (channelNumber: number) => {
       const attempt = ++attemptRef.current;
+      connectFailedRef.current = false;
       await leaveRoom();
       if (attempt !== attemptRef.current) return;
       setStatus("connecting");
@@ -161,7 +164,7 @@ export function useRadio() {
       let room: Room | null = null;
       try {
         const res = await fetch(
-          `/api/token?callsign=${encodeURIComponent(callsignRef.current)}&channel=${channelNumber}`,
+          `/api/token?callsign=${encodeURIComponent(callsignRef.current)}&code=${encodeURIComponent(crewCodeRef.current)}&channel=${channelNumber}`,
         );
         const body = await res.json();
         if (!res.ok) throw new Error(body.error ?? "Could not get a token.");
@@ -237,6 +240,7 @@ export function useRadio() {
         if (attempt !== attemptRef.current) return;
         await room?.disconnect();
         roomRef.current = null;
+        connectFailedRef.current = true;
         setError(e instanceof Error ? e.message : String(e));
         setStatus("error");
       }
@@ -246,7 +250,7 @@ export function useRadio() {
 
   // Must be called from a click handler so the browser allows audio playback.
   const join = useCallback(
-    async (callsign: string) => {
+    async (callsign: string, crewCode: string, startChannel = DEFAULT_CHANNEL) => {
       // Create/resume the shared AudioContext while we are still inside the
       // click gesture (iOS Safari refuses otherwise).
       const ctx = await unlockAudio();
@@ -256,10 +260,15 @@ export function useRadio() {
         audioRef.current.setSquelch(squelchRef.current);
       }
       callsignRef.current = callsign;
-      channelRef.current = DEFAULT_CHANNEL;
-      setChannel(DEFAULT_CHANNEL);
+      crewCodeRef.current = crewCode;
+      const first = Math.min(MAX_CHANNEL, Math.max(MIN_CHANNEL, startChannel));
+      channelRef.current = first;
+      setChannel(first);
       setJoined(true);
-      await connectTo(DEFAULT_CHANNEL);
+      await connectTo(first);
+      // First connection failed (bad code, no network): back to the join
+      // screen, which shows the error, instead of a dead radio.
+      if (connectFailedRef.current) setJoined(false);
     },
     [connectTo],
   );
@@ -369,3 +378,5 @@ function otherTalkers(room: Room): Talker[] {
   });
   return list;
 }
+
+export type RadioApi = ReturnType<typeof useRadio>;

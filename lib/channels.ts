@@ -10,8 +10,16 @@ export function isValidChannel(n: number): boolean {
   return Number.isInteger(n) && n >= MIN_CHANNEL && n <= MAX_CHANNEL;
 }
 
-export function roomNameForChannel(channel: number): string {
-  return `vhf-ch-${channel}`;
+// A crew code groups friends into their own private set of channels. It is
+// part of the room name, so two crews on "channel 16" never hear each other.
+// 3-12 letters/numbers. Returns the uppercased code, or null.
+export function normalizeCrewCode(raw: string): string | null {
+  const upper = raw.trim().toUpperCase();
+  return /^[A-Z0-9]{3,12}$/.test(upper) ? upper : null;
+}
+
+export function roomNameForChannel(crewCode: string, channel: number): string {
+  return `vhf-${crewCode}-ch-${channel}`;
 }
 
 // 2-16 chars, letters/numbers/hyphens. Returns the uppercased callsign, or null.
