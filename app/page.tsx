@@ -104,6 +104,30 @@ export default function Home() {
         {radio.dscOnly ? "NO VOICE" : "HOLD TO TALK"}
       </button>
       <p>
+        <label>
+          Volume{" "}
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={radio.volume}
+            onChange={(e) => radio.setVolume(Number(e.target.value))}
+          />
+        </label>{" "}
+        <label>
+          Squelch{" "}
+          <input
+            type="range"
+            min={0}
+            max={1}
+            step={0.01}
+            value={radio.squelch}
+            onChange={(e) => radio.setSquelch(Number(e.target.value))}
+          />
+        </label>
+      </p>
+      <p>
         <button onClick={radio.leave}>Leave</button>
       </p>
     </main>

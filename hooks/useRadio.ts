@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Room, RoomEvent, Track } from "livekit-client";
+import { unlockAudio } from "@/lib/audio/context";
+import { createRadioReceiver, type RadioReceiver } from "@/lib/audio/radioChain";
 import {
   DEFAULT_CHANNEL,
   DSC_CHANNEL,
@@ -27,6 +29,10 @@ export function useRadio() {
   const attemptRef = useRef(0); // bumped on every connect/leave to cancel stale attempts
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const channelRef = useRef(DEFAULT_CHANNEL);
+  const audioRef = useRef<RadioReceiver | null>(null); // created on the Join click
+  const rxRef = useRef(false); // is someone else transmitting right now?
+  const volumeRef = useRef(0.8);
+  const squelchRef = useRef(0.5);
 
   // Transmit bookkeeping (refs: read inside event handlers and timers).
   const wantTalkRef = useRef(false); // is the user holding PTT right now?
@@ -42,6 +48,8 @@ export function useRadio() {
   const [denied, setDenied] = useState(false); // I pressed PTT and was refused
   const [totWarning, setTotWarning] = useState(false);
   const [participantCount, setParticipantCount] = useState(0);
+  const [volume, setVolumeState] = useState(0.8);
+  const [squelch, setSquelchState] = useState(0.5);
 
   const dscOnly = channel === DSC_CHANNEL;
 
@@ -56,6 +64,7 @@ export function useRadio() {
     setTotWarning(false);
     const room = roomRef.current;
     if (!room || !wasTx) return;
+    audioRef.current?.ownClick();
     try {
       await room.localParticipant.setMicrophoneEnabled(false);
       // Empty string removes an attribute in LiveKit.
@@ -72,6 +81,7 @@ export function useRadio() {
     const others = otherTalkers(room);
     if (isChannelBusy(others)) {
       setDenied(true); // CHANNEL BUSY: mic stays muted, nothing is sent
+      audioRef.current?.errorBeep();
       return;
     }
 
@@ -95,6 +105,7 @@ export function useRadio() {
       setError("Could not key up. Try again.");
       return;
     }
+    audioRef.current?.ownClick();
 
     // The user may have let go while we were awaiting the network.
     if (!wantTalkRef.current) {
@@ -129,9 +140,9 @@ export function useRadio() {
     await stopTx();
     const room = roomRef.current;
     roomRef.current = null; // clear first so the Disconnected handler ignores this
-    document
-      .querySelectorAll('audio[data-vhf="remote"]')
-      .forEach((el) => el.remove());
+    audioRef.current?.clearTracks();
+    audioRef.current?.setReceiving(false, { tail: false });
+    rxRef.current = false;
     setBusyBy(null);
     setParticipantCount(0);
     // Disconnecting drops our attributes on the server, so we can't leave
@@ -164,10 +175,19 @@ export function useRadio() {
           const others = otherTalkers(r);
           setBusyBy(floorHolder(others)?.name ?? null);
 
+          // Drive the static / squelch tail from the tx attribute, not from
+          // audio arriving: that is how a real squelch behaves.
+          const someoneTalking = others.length > 0;
+          if (someoneTalking !== rxRef.current) {
+            rxRef.current = someoneTalking;
+            audioRef.current?.setReceiving(someoneTalking);
+          }
+
           // Collision: someone else keyed up at nearly the same moment.
           const me = txRef.current;
           if (me && shouldYield(me, others)) {
             setDenied(true);
+            audioRef.current?.errorBeep();
             stopTx();
           }
         };
@@ -177,13 +197,13 @@ export function useRadio() {
           .on(RoomEvent.ParticipantAttributesChanged, refresh)
           .on(RoomEvent.TrackSubscribed, (track) => {
             if (track.kind !== Track.Kind.Audio) return;
-            // Plain playback for now. Phase 3 replaces this with a Web Audio chain.
-            const el = track.attach();
-            el.dataset.vhf = "remote";
-            document.body.appendChild(el);
+            audioRef.current?.addTrack(
+              track.sid ?? track.mediaStreamTrack.id,
+              track.mediaStreamTrack,
+            );
           })
           .on(RoomEvent.TrackUnsubscribed, (track) => {
-            track.detach().forEach((el) => el.remove());
+            audioRef.current?.removeTrack(track.sid ?? track.mediaStreamTrack.id);
           })
           .on(RoomEvent.Disconnected, () => {
             if (roomRef.current === r) {
@@ -227,6 +247,14 @@ export function useRadio() {
   // Must be called from a click handler so the browser allows audio playback.
   const join = useCallback(
     async (callsign: string) => {
+      // Create/resume the shared AudioContext while we are still inside the
+      // click gesture (iOS Safari refuses otherwise).
+      const ctx = await unlockAudio();
+      if (!audioRef.current) {
+        audioRef.current = createRadioReceiver(ctx);
+        audioRef.current.setVolume(volumeRef.current);
+        audioRef.current.setSquelch(squelchRef.current);
+      }
       callsignRef.current = callsign;
       channelRef.current = DEFAULT_CHANNEL;
       setChannel(DEFAULT_CHANNEL);
@@ -267,6 +295,18 @@ export function useRadio() {
     [changeChannel],
   );
 
+  const setVolume = useCallback((v: number) => {
+    volumeRef.current = v;
+    setVolumeState(v);
+    audioRef.current?.setVolume(v);
+  }, []);
+
+  const setSquelch = useCallback((v: number) => {
+    squelchRef.current = v;
+    setSquelchState(v);
+    audioRef.current?.setSquelch(v);
+  }, []);
+
   // ---- safety releases ----------------------------------------------------
 
   // Release if the tab is hidden (we can't be sure the user is still holding).
@@ -291,6 +331,8 @@ export function useRadio() {
       if (totTimerRef.current) clearInterval(totTimerRef.current);
       roomRef.current?.disconnect();
       roomRef.current = null;
+      audioRef.current?.dispose();
+      audioRef.current = null;
     };
   }, []);
 
@@ -305,6 +347,10 @@ export function useRadio() {
     denied,
     totWarning,
     participantCount,
+    volume,
+    squelch,
+    setVolume,
+    setSquelch,
     join,
     leave,
     stepChannel,
